@@ -39,5 +39,10 @@ object Prefs {
     /** A small handle at the top centre while the shelf is put away and has items. Click it to bring the shelf back. */
     fun showPill(ctx: Context): Boolean = of(ctx).getBoolean("pill", true)
 
+    /** Shelf look: the original frosted glass, or Liquid Glass (Clear or Tinted). */
+    fun glass(ctx: Context): tech.atelier.portal.ui.Glass =
+        runCatching { tech.atelier.portal.ui.Glass.valueOf(of(ctx).getString("glass", "FROSTED")!!) }.getOrDefault(tech.atelier.portal.ui.Glass.FROSTED)
+    fun setGlass(ctx: Context, g: tech.atelier.portal.ui.Glass) = of(ctx).edit().putString("glass", g.name).apply()
+
     fun setBool(ctx: Context, key: String, v: Boolean) = of(ctx).edit().putBoolean(key, v).apply()
 }

@@ -76,6 +76,30 @@ class MainActivity : Activity() {
         setup.addView(button("Open the shelf") { PortalHost.hub?.open() })
         col.addView(setup)
 
+        // --- Look
+        col.addView(section("Shelf look"))
+        val look = card()
+        val lg = RadioGroup(this)
+        listOf(
+            tech.atelier.portal.ui.Glass.FROSTED to "Frosted (default)",
+            tech.atelier.portal.ui.Glass.CLEAR to "Liquid Glass · Clear",
+            tech.atelier.portal.ui.Glass.TINTED to "Liquid Glass · Tinted",
+        ).forEach { (g, label) ->
+            lg.addView(RadioButton(this).apply {
+                text = label
+                setTextColor(pal.text)
+                this.id = View.generateViewId()
+                isChecked = Prefs.glass(this@MainActivity) == g
+                setOnClickListener {
+                    Prefs.setGlass(this@MainActivity, g)
+                    PortalHost.hub?.rebuild()
+                }
+            })
+        }
+        look.addView(lg)
+        look.addView(text("Clear is see-through; Tinted is frostier and easier to read over busy screens. Both follow light and dark mode.", 12f, pal.sub))
+        col.addView(look)
+
         // --- Third action
         col.addView(section("Third quick action"))
         val slots = card()

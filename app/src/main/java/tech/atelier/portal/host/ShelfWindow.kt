@@ -234,6 +234,8 @@ class ShelfWindow(
         status.maxLines = 1
         status.ellipsize = TextUtils.TruncateAt.END
         status.typeface = Typeface.DEFAULT
+        if (pal.glass == tech.atelier.portal.ui.Glass.CLEAR)
+            status.setShadowLayer(ctx.dp(3f), 0f, 0f, if (pal.dark) 0x99000000.toInt() else 0x99FFFFFF.toInt())
         panel.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dpi(18f)).apply {
             topMargin = ctx.dpi(6f)
         })

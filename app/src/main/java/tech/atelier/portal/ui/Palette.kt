@@ -5,8 +5,14 @@ import android.content.res.Configuration
 import android.view.Display
 import android.view.WindowManager
 
-/** Frosted charcoal (dark) and frosted white (light), both with a blue glow. No borders anywhere. */
-class Palette(
+/** How the shelf's glass looks. */
+enum class Glass { FROSTED, CLEAR, TINTED }
+
+/**
+ * Frosted charcoal (dark) and frosted white (light), both with a blue glow. No borders anywhere.
+ * The Liquid Glass styles (Clear and Tinted, as on Apple's platforms) swap in see-through surfaces.
+ */
+data class Palette(
     val dark: Boolean,
     val panel: Int,
     val tile: Int,
@@ -17,7 +23,10 @@ class Palette(
     val accentSoft: Int,
     val glow: Int,
     val badgeText: Int,
+    val glass: Glass = Glass.FROSTED,
 ) {
+    val liquid get() = glass != Glass.FROSTED
+
     companion object {
         val DARK = Palette(
             dark = true,
@@ -44,8 +53,19 @@ class Palette(
             badgeText = 0xFFFFFFFF.toInt(),
         )
 
-        fun of(ctx: Context): Palette =
-            if ((ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) DARK else LIGHT
+        fun of(ctx: Context): Palette {
+            val dark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val base = if (dark) DARK else LIGHT
+            return when (tech.atelier.portal.core.Prefs.glass(ctx)) {
+                Glass.FROSTED -> base
+                // Clear: almost fully see-through, with just enough shade to keep text readable.
+                Glass.CLEAR -> if (dark) base.copy(glass = Glass.CLEAR, panel = 0x52101114, tile = 0x14FFFFFF, tileHover = 0x29FFFFFF)
+                    else base.copy(glass = Glass.CLEAR, panel = 0x59FFFFFF, tile = 0x47FFFFFF, tileHover = 0x6BFFFFFF, sub = 0xFF3A4050.toInt())
+                // Tinted: frosted and more opaque, for legibility over busy screens.
+                Glass.TINTED -> if (dark) base.copy(glass = Glass.TINTED, panel = 0xC71B1C20.toInt(), tile = 0x12FFFFFF, tileHover = 0x24FFFFFF)
+                    else base.copy(glass = Glass.TINTED, panel = 0xD6F6F7F9.toInt(), tile = 0x66FFFFFF, tileHover = 0x8CFFFFFF.toInt())
+            }
+        }
     }
 }
 

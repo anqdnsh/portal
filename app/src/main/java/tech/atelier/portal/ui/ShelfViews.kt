@@ -174,6 +174,17 @@ class ShelfRoot(context: Context, val pal: Palette) : FrameLayout(context), Chor
         path.reset()
         path.addRoundRect(rect, panelRadius, panelRadius, Path.Direction.CW)
         c.clipOutPath(path)
+        if (pal.liquid) {
+            // Glass doesn't glow: it floats on a soft shadow. Blue light only while a drag is over it.
+            haloPaint.setShadowLayer(context.dp(22f), 0f, context.dp(8f), Color.argb((p.alpha * (if (pal.dark) 0.45f else 0.18f) * 255).toInt(), 0, 0, 0))
+            c.drawPath(path, haloPaint)
+            if (hot > 0.01f) {
+                haloPaint.setShadowLayer(context.dp(16f), 0f, 0f, withAlpha(pal.glow, (p.alpha * 0.7f * hot).coerceIn(0f, 0.9f)))
+                c.drawPath(path, haloPaint)
+            }
+            c.restore()
+            return
+        }
         val a = p.alpha * (0.42f + 0.10f * pulse + 0.35f * hot)
         haloPaint.setShadowLayer(context.dp(18f), 0f, 0f, withAlpha(pal.glow, a.coerceIn(0f, 0.95f)))
         c.drawPath(path, haloPaint)
@@ -191,17 +202,48 @@ class PanelLayout(context: Context, private val pal: Palette) : LinearLayout(con
         alpha = if (pal.dark) 9 else 12
     }
     private val rect = RectF()
-    val radius = context.dp(22f)
+    val radius = context.dp(if (pal.liquid) 26f else 22f)
+
+    // Liquid Glass: the light sits top-left and leans toward the pointer while it hovers.
+    private val glass = if (pal.liquid) LiquidGlass(context, pal) else null
+    private var lx = -0.55f
+    private var ly = -1f
+    private val lightX = Spring(Motion.OPEN_K, 0.9f) { lx = it; invalidate() }.also { it.snapTo(-0.55f) }
+    private val lightY = Spring(Motion.OPEN_K, 0.9f) { ly = it; invalidate() }.also { it.snapTo(-1f) }
 
     init {
         orientation = VERTICAL
         setWillNotDraw(false)
     }
 
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        if (glass != null && width > 0) when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                val nx = (event.x / width - 0.5f) * 2f
+                val ny = (event.y / height - 0.5f) * 2f
+                // Mostly from above, pulled part-way toward the pointer.
+                lightX.animateTo(lerp(-0.55f, nx, 0.7f))
+                lightY.animateTo(lerp(-1f, ny, 0.45f))
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> { lightX.animateTo(-0.55f); lightY.animateTo(-1f) }
+        }
+        return super.dispatchHoverEvent(event)
+    }
+
     override fun onDraw(canvas: Canvas) {
         rect.set(0f, 0f, width.toFloat(), height.toFloat())
+        val g = glass
+        if (g != null) {
+            g.draw(canvas, rect, radius, lx, ly, pal.panel)
+            return
+        }
         canvas.drawRoundRect(rect, radius, radius, fill)
         canvas.drawRoundRect(rect, radius, radius, grain)
+    }
+
+    override fun onDetachedFromWindow() {
+        lightX.cancel(); lightY.cancel()
+        super.onDetachedFromWindow()
     }
 
     companion object {
@@ -227,6 +269,7 @@ class TitleView(context: Context, private val pal: Palette) : View(context) {
         color = pal.text
         textSize = context.dp(12.5f)
         typeface = Typeface.create(Typeface.DEFAULT, 700, false)
+        if (pal.glass == Glass.CLEAR) setShadowLayer(context.dp(3f), 0f, 0f, if (pal.dark) 0x99000000.toInt() else 0x99FFFFFF.toInt())
     }
     private val sub = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = pal.sub
@@ -268,6 +311,7 @@ class IconButtonView(context: Context, private val pal: Palette, var glyph: Glyp
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val icon = Glyphs.paint(pal.text, 2f)
     private val rect = RectF()
+    private val glass = if (pal.liquid) LiquidGlass(context, pal) else null
 
     init {
         contentDescription = label
@@ -286,6 +330,16 @@ class IconButtonView(context: Context, private val pal: Palette, var glyph: Glyp
     override fun onDraw(c: Canvas) {
         rect.set(0f, 0f, width.toFloat(), height.toFloat())
         val r = context.dp(10f)
+        val g = glass
+        if (g != null && danger < 0.02f) {
+            // A small round piece of glass that brightens under the pointer.
+            val rr = height / 2f
+            g.draw(c, rect, rr, -0.55f, -1f, if (active) pal.accentSoft else mix(pal.tile, pal.tileHover, hover), thick = 0.35f)
+            g.drawTouchLight(c, rect, rr, width / 2f, height * 0.3f, hover * 0.8f, Color.WHITE)
+            icon.color = if (active) pal.accent else pal.text
+            Glyphs.draw(c, glyph, width / 2f, height / 2f, context.dp(15f), icon)
+            return
+        }
         val base = if (active) pal.accentSoft else withAlpha(pal.tileHover, Color.alpha(pal.tileHover) / 255f * hover)
         bg.color = mix(base, 0xE6FF4D57.toInt(), danger)
         if (danger > 0.02f) bg.setShadowLayer(context.dp(12f) * danger, 0f, 0f, withAlpha(0xFFFF4D57.toInt(), 0.8f * danger.coerceAtMost(1f)))
@@ -306,7 +360,7 @@ class ActionTile(context: Context, private val pal: Palette, action: Action) : V
     private var hover = 0f
     private var press = 0f
     private val hoverSpring = Spring(Motion.POP_K, Motion.POP_Z) { hover = it; applyScale(); invalidate() }
-    private val pressSpring = Spring(Motion.POP_K, 0.8f) { press = it; applyScale() }
+    private val pressSpring = Spring(Motion.POP_K, 0.8f) { press = it; applyScale(); if (pal.liquid) invalidate() }
     var busy = false
         set(v) {
             field = v
@@ -324,6 +378,10 @@ class ActionTile(context: Context, private val pal: Palette, action: Action) : V
         color = pal.accent
     }
     private val rect = RectF()
+    private val glass = if (pal.liquid) LiquidGlass(context, pal) else null
+    // Where the finger or pointer is, so the glass lights up from that spot.
+    private var tx = -1f
+    private var ty = -1f
 
     init {
         contentDescription = action.label
@@ -341,7 +399,8 @@ class ActionTile(context: Context, private val pal: Palette, action: Action) : V
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> pressSpring.animateTo(1f)
+            MotionEvent.ACTION_DOWN -> { tx = event.x; ty = event.y; pressSpring.animateTo(1f) }
+            MotionEvent.ACTION_MOVE -> { tx = event.x; ty = event.y; invalidate() }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pressSpring.animateTo(0f)
         }
         return super.onTouchEvent(event)
@@ -349,7 +408,8 @@ class ActionTile(context: Context, private val pal: Palette, action: Action) : V
 
     override fun onHoverEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_HOVER_ENTER -> hoverSpring.animateTo(0.45f)
+            MotionEvent.ACTION_HOVER_ENTER -> { tx = event.x; ty = event.y; hoverSpring.animateTo(0.45f) }
+            MotionEvent.ACTION_HOVER_MOVE -> { tx = event.x; ty = event.y; invalidate() }
             MotionEvent.ACTION_HOVER_EXIT -> hoverSpring.animateTo(0f)
         }
         return super.onHoverEvent(event)
@@ -374,10 +434,20 @@ class ActionTile(context: Context, private val pal: Palette, action: Action) : V
         rect.set(inset, inset, width - inset, height - inset)
         val r = context.dp(18f)
         val h = hover.coerceIn(0f, 1.2f)
-        bg.color = mix(pal.tile, withAlpha(pal.glow, if (pal.dark) 0.34f else 0.18f), h)
-        if (h > 0.02f) bg.setShadowLayer(context.dp(14f) * h, 0f, 0f, withAlpha(pal.glow, 0.75f * h.coerceAtMost(1f)))
-        else bg.clearShadowLayer()
-        c.drawRoundRect(rect, r, r, bg)
+        val g = glass
+        if (g != null) {
+            // A glass button: lights up from wherever you touch or point; a drag over it tints it blue.
+            val drag = if (h > 0.5f) ((h - 0.45f) / 0.55f).coerceIn(0f, 1f) else 0f
+            g.draw(c, rect, r, -0.55f, -1f, mix(pal.tile, withAlpha(pal.glow, if (pal.dark) 0.30f else 0.20f), drag), thick = 0.5f)
+            val lx = if (tx >= 0f) tx else width / 2f
+            val ly = if (ty >= 0f) ty else height / 2f
+            g.drawTouchLight(c, rect, r, lx, ly, (press + h * 0.9f).coerceAtMost(1f), pal.glow)
+        } else {
+            bg.color = mix(pal.tile, withAlpha(pal.glow, if (pal.dark) 0.34f else 0.18f), h)
+            if (h > 0.02f) bg.setShadowLayer(context.dp(14f) * h, 0f, 0f, withAlpha(pal.glow, 0.75f * h.coerceAtMost(1f)))
+            else bg.clearShadowLayer()
+            c.drawRoundRect(rect, r, r, bg)
+        }
         icon.color = mix(pal.text, if (pal.dark) Color.WHITE else pal.accent, h)
         if (busy) {
             val rr = context.dp(11f)
@@ -444,6 +514,7 @@ class ItemTile(context: Context, private val pal: Palette, private val host: Til
     private val cornerIcon = Glyphs.paint(Color.WHITE, 2.6f)
     private val rect = RectF()
     private val m = Matrix()
+    private val glass = if (pal.liquid) LiquidGlass(context, pal) else null
 
     private var downX = 0f
     private var downY = 0f
@@ -510,7 +581,9 @@ class ItemTile(context: Context, private val pal: Palette, private val host: Til
             else -> mix(pal.tile, pal.tileHover, hover)
         }
         if (sel) bg.setShadowLayer(context.dp(10f), 0f, 0f, withAlpha(pal.glow, 0.7f)) else bg.clearShadowLayer()
-        c.drawRoundRect(rect, r, r, bg)
+        val g = glass
+        if (g != null && !sel) g.draw(c, rect, r, -0.55f, -1f, bg.color, thick = 0.4f)
+        else c.drawRoundRect(rect, r, r, bg)
 
         // Preview area
         val th = height - p * 2 - context.dp(14f)
