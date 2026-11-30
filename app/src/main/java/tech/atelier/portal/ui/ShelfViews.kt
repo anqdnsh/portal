@@ -462,6 +462,26 @@ class ItemTile(context: Context, private val pal: Palette, private val host: Til
         landSpring.animateTo(1f)
     }
 
+    /** True while the tile is animating away after being deleted; it ignores touches. */
+    var leaving = false
+        private set
+
+    /** Deleted: shrink, lift and fade on a firm spring, then [then] (the shelf removes the view). */
+    fun poofOut(then: () -> Unit) {
+        if (leaving) return
+        leaving = true
+        hoverSpring.cancel(); landSpring.cancel()
+        removeCallbacks(longPress)
+        val outSpring = Spring(Motion.CLOSE_K, Motion.CLOSE_Z) { t ->
+            val s = 0.35f + 0.65f * t
+            scaleX = s; scaleY = s
+            alpha = t.coerceIn(0f, 1f)
+            translationY = -context.dp(8f) * (1f - t)
+        }
+        outSpring.snapTo(1f)
+        outSpring.animateTo(0f, then = then)
+    }
+
     private fun load(it: ShelfItem) {
         Thumbs.peek(it)?.let { b -> thumb = b; return }
         Thumbs.load(it, context.dpi(84f)) { b -> if (item?.id == it.id) { thumb = b; invalidate() } }
@@ -558,6 +578,7 @@ class ItemTile(context: Context, private val pal: Palette, private val host: Til
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (leaving) return false
         val mouse = e.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

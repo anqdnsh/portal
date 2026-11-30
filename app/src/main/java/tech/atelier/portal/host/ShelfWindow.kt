@@ -270,6 +270,7 @@ class ShelfWindow(
                         droppedThisDrag = true
                         local.ids.forEach { selection.remove(it); ShelfStore.remove(it) }
                         flash(if (local.ids.size == 1) "Removed" else "Removed ${local.ids.size} items")
+                        if (ShelfStore.count() == 0) tuckAwayAfterDelete(local.ids.size)
                         true
                     } else false
                 }
@@ -562,10 +563,18 @@ class ShelfWindow(
         val list = ShelfStore.all()
         val ids = list.map { it.id }.toSet()
         selection.retainAll(ids)
-        // Drop tiles that are gone
+        // Tiles that were deleted: poof them out one after another while the shelf is showing.
         val gone = itemTiles.keys.filter { it !in ids }
-        gone.forEach { id -> itemTiles.remove(id)?.let { grid.removeView(it) } }
-        // Add new tiles, keep order
+        val showing = state == State.OPEN && openSpring.value > 0.3f
+        gone.mapNotNull { itemTiles.remove(it) }
+            .sortedBy { grid.indexOfChild(it) }
+            .forEachIndexed { k, tile ->
+                if (!showing) { grid.removeView(tile); return@forEachIndexed }
+                main.postDelayed({
+                    tile.poofOut { grid.removeView(tile); updateEmpty() }
+                }, Motion.STAGGER_MS * k.coerceAtMost(8))
+            }
+        // Add new tiles, keep order (ignoring tiles that are on their way out)
         val fresh = ArrayList<ItemTile>()
         list.forEachIndexed { i, item ->
             var tile = itemTiles[item.id]
@@ -576,14 +585,14 @@ class ShelfWindow(
                 fresh.add(tile)
             }
             tile.item = item
-            if (grid.indexOfChild(tile) != i) {
+            if (liveTiles().indexOf(tile) != i) {
                 if (tile.parent != null) grid.removeView(tile)
-                grid.addView(tile, i.coerceAtMost(grid.childCount))
+                val anchor = liveTiles().getOrNull(i)
+                grid.addView(tile, anchor?.let { grid.indexOfChild(it) } ?: grid.childCount)
             }
         }
         title.count = list.size
-        scroll.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
-        empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        updateEmpty()
         if (animateNew && state == State.OPEN) fresh.forEach { it.landIn() }
         grid.children().forEach { it.invalidate() }
         if (!main.hasCallbacks(statusReset)) showDefaultStatus()
@@ -591,6 +600,21 @@ class ShelfWindow(
     }
 
     private fun ViewGroup.children(): List<View> = (0 until childCount).map { getChildAt(it) }
+
+    private fun liveTiles(): List<View> = grid.children().filter { !(it is ItemTile && it.leaving) }
+
+    /** Keep the grid up while deleted tiles finish animating; show the drop hint once it is truly empty. */
+    private fun updateEmpty() {
+        val hasTiles = grid.childCount > 0
+        scroll.visibility = if (hasTiles) View.VISIBLE else View.GONE
+        empty.visibility = if (!hasTiles && ShelfStore.count() == 0) View.VISIBLE else View.GONE
+    }
+
+    /** After a delete, let the tiles poof out, then spring the shelf back up into the notch. */
+    private fun tuckAwayAfterDelete(removed: Int) {
+        val wait = 140L + Motion.STAGGER_MS * (removed - 1).coerceIn(0, 8)
+        main.postDelayed({ if (state == State.OPEN) close() }, wait)
+    }
 
     private fun showDefaultStatus() {
         val n = ShelfStore.count()
@@ -613,9 +637,12 @@ class ShelfWindow(
     private fun onClearPressed() {
         if (!editing) setEditing(true)
         else {
+            val n = ShelfStore.all().count { !it.pinned }
             ShelfStore.clearUnpinned()
             setEditing(false)
             flash("Cleared")
+            // Files gone: the shelf goes too, tucking back into the notch.
+            tuckAwayAfterDelete(n.coerceAtLeast(1))
         }
     }
 
@@ -662,6 +689,7 @@ class ShelfWindow(
         val id = tile.item?.id ?: return
         selection.remove(id)
         ShelfStore.remove(id)
+        if (ShelfStore.count() == 0) tuckAwayAfterDelete(1)
     }
 
     override fun onPin(tile: ItemTile) {
